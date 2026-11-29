@@ -232,6 +232,8 @@ input[type=range]{flex:1;max-width:110px;accent-color:var(--amber)}
     <select id="stringSel"><option value="4" selected>4弦</option><option value="5">5弦</option><option value="6">6弦</option></select>
     <span class="lbl">拍子</span>
     <select id="timeSig"><option value="4">4/4</option><option value="3">3/4</option><option value="6">6/8</option></select>
+    <span class="lbl">調</span>
+    <select id="keySel" title="五線譜（表記C）の調号"></select>
   </div>
 </div>
 <div class="settings-toggle" id="settingsToggle"><span class="settings-toggle-arrow">▼</span> 再生・音量設定</div>
@@ -371,7 +373,7 @@ input[type=range]{flex:1;max-width:110px;accent-color:var(--amber)}
 <div class="status-bar"><div class="sdot" id="sdot"></div><span id="statusTxt">停止中</span></div>
 </div>
 
-<div id="appVer" style="text-align:center;font-size:11px;color:#888;margin:24px 0 12px">版 2026-11-J（Googleドライブ保存） ／ BTE形式の長さ＝16分音符の個数 ／ <a href="privacy.html" style="color:inherit">プライバシーポリシー</a></div>
+<div id="appVer" style="text-align:center;font-size:11px;color:#888;margin:24px 0 12px">版 2026-11-K（Googleドライブ保存） ／ BTE形式の長さ＝16分音符の個数 ／ <a href="privacy.html" style="color:inherit">プライバシーポリシー</a></div>
 <script>
 // ── Constants ──────────────────────────────────────────────────────
 // ── Time resolution ────────────────────────────────────────────────
@@ -743,7 +745,7 @@ window.addEventListener('beforeunload',e=>{if(hasUnsaved()){e.preventDefault();e
 function expJson(){
   const ns={};Object.entries(notes).forEach(([k,v])=>ns[k]=packNote(v));
   // v14: internal resolution is 48 divisions/bar. Volume is a local preference — not saved.
-  return JSON.stringify({v:14,ts:tSig,tp:tempo,ns:nStr,b:bars,n:ns});
+  return JSON.stringify(Object.assign({v:14,ts:tSig,tp:tempo,ns:nStr,b:bars},keySig?{k:keySig}:{},{n:ns}));
 }
 function expData(){return btoa(unescape(encodeURIComponent(expJson())));}
 function impData(code){
@@ -751,6 +753,7 @@ function impData(code){
   const j=(t[0]==='{')?JSON.parse(t):JSON.parse(decodeURIComponent(escape(atob(t))));
   if(!j||!j.v)throw new Error('invalid');
   tSig=j.ts||4;tempo=j.tp||80;nStr=j.ns||4;bars=j.b||1;
+  keySig=(j.k>=-6&&j.k<=6)?(j.k|0):0;document.getElementById('keySel').value=keySig;
   document.getElementById('timeSig').value=tSig;document.getElementById('stringSel').value=nStr;
   setTempo(tempo); // j.vl (volume) from older saved codes is intentionally ignored
   // Migration: data at v<=13 used 16 divisions/bar. Scale step positions and
@@ -796,17 +799,30 @@ function bteParseLen(tok){
   for(const s of [2,4,8,16])if(near(total,s))return{base:s,dot:false,trip:true};
   const d=Math.round(total);return d>=1?{base:d,dot:false,trip:false}:null;
 }
+const BTE_KEYS_MAJ={'C':0,'G':1,'D':2,'A':3,'E':4,'B':5,'F#':6,'F':-1,'Bb':-2,'Eb':-3,'Ab':-4,'Db':-5,'Gb':-6};
+const BTE_KEYS_MIN={'A':0,'E':1,'B':2,'F#':3,'C#':4,'G#':5,'D#':6,'D':-1,'G':-2,'C':-3,'F':-4,'Bb':-5,'Eb':-6};
+function bteParseKey(v){
+  let s=v.trim().replace(/\s/g,'').replace(/[♯＃]/g,'#').replace(/♭/g,'b');
+  let m=s.match(/^([+-]?\d)([#b]?)$/);
+  if(m){let n=parseInt(m[1]);if(m[2]==='b')n=-Math.abs(n);else if(m[2]==='#')n=Math.abs(n);return(n>=-6&&n<=6)?n:null;}
+  m=s.match(/^([A-Ga-g])([#b]?)(m|min|minor|maj|major)?$/);if(!m)return null;
+  const name=m[1].toUpperCase()+m[2],minor=/^m(in|inor)?$/.test(m[3]||'');
+  const t=minor?BTE_KEYS_MIN:BTE_KEYS_MAJ;return(name in t)?t[name]:null;
+}
 function bteParse(text){
   const errs=[],lines=text.replace(/\r/g,'').split('\n');
-  const head={tempo:null,ts:4,ns:4,bars:null},raw=[];
+  const head={tempo:null,ts:4,ns:4,bars:null,key:0},raw=[];
   lines.forEach((ln,i)=>{
     if(/^\s*```/.test(ln))return;
-    const s=ln.replace(/[#＃].*$/,'').replace(/[`]/g,'').trim();if(!s||/^bte$/i.test(s))return;
-    const kv=s.match(/^(tempo|time|strings|bars)\s*[=:：]\s*(.+)$/i);
+    // '#' starts a comment only at the line start or after a space, so key=F#m keeps its '#'
+    const s=ln.replace(/(^|\s)[#＃].*$/,'$1').replace(/[`]/g,'').trim();
+    if(!s||/^bte$/i.test(s))return;
+    const kv=s.match(/^(tempo|time|strings|bars|key)\s*[=:：]\s*(.+)$/i);
     if(kv){
       const k=kv[1].toLowerCase(),v=kv[2].trim();
       if(k==='tempo'){const t=parseInt(v);if(t>=40&&t<=240)head.tempo=t;else errs.push(`${i+1}行目: tempoは40〜240`);}
       else if(k==='time'){const m={'4/4':4,'3/4':3,'6/8':6}[v.replace(/\s/g,'')];if(m)head.ts=m;else errs.push(`${i+1}行目: timeは 4/4・3/4・6/8`);}
+      else if(k==='key'){const kk=bteParseKey(v);if(kk==null)errs.push(`${i+1}行目: keyは調の名前（例: A, Bb, F#m）か、♯♭の数（例: 3#, 2b）`);else head.key=kk;}
       else if(k==='strings'){const n=parseInt(v);if(n>=4&&n<=6)head.ns=n;else errs.push(`${i+1}行目: stringsは4・5・6`);}
       else{const n=parseInt(v);if(n>=1&&n<=64)head.bars=n;else errs.push(`${i+1}行目: barsは1〜64`);}
       return;
@@ -843,6 +859,7 @@ function bteParse(text){
 }
 function bteApply(r){
   tSig=r.head.ts;nStr=r.head.ns;bars=r.bars;if(r.head.tempo)tempo=r.head.tempo;
+  keySig=r.head.key||0;document.getElementById('keySel').value=keySig;
   document.getElementById('timeSig').value=tSig;document.getElementById('stringSel').value=nStr;setTempo(tempo);
   notes={};let trimmed=0;
   const bySi={};r.out.forEach(o=>{(bySi[o.si]=bySi[o.si]||[]).push(o);});
@@ -879,6 +896,7 @@ bars=2
 - time: 4/4（4/4以外は4/4に直して近似する）
 - strings: 4弦なら4、5弦なら5、6弦なら6
 - bars: 全体の小節数
+- key: 五線譜に調号（♯や♭）があるときだけ書く（任意）。♯3つなら A、♭2つなら Bb、♯1つなら G など、長調の名前（短調なら Am、F#m など）。なければ書かない
 
 ■ 音符は1音符につき1行:  小節 位置 弦 フレット 長さ [オプション]
 - 小節: 1から数える
@@ -2121,7 +2139,7 @@ function pvLayout(){
   const NS=gStr().length;
   if(pvPat==='C'){
     const SG=20,staffTop=36,t0=116,tabLast=t0+(NS-1)*SG;
-    return{pat:'C',NS,SG,LP:56,t0,staffTop,tabLast,LH:tabLast+30,phY1:22,phY2:tabLast+10,barNumY:18};
+    return{pat:'C',NS,SG,LP:56+Math.abs(keySig)*7,t0,staffTop,tabLast,LH:tabLast+30,phY1:22,phY2:tabLast+10,barNumY:18};
   }
   const SG=SVG_SG,tabLast=SG*NS;
   if(pvPat==='A')return{pat:'A',NS,SG,LP:SVG_LP,t0:SG,tabLast,LH:tabLast+56,phY1:SG-12,phY2:tabLast+40,barNumY:SG-9};
@@ -2180,8 +2198,23 @@ function pvBuildPieces(stepsPerLine){
   });
   return out;
 }
-const PV_LET=[0,0,1,1,2,3,3,4,4,5,5,6],PV_ACC=[0,1,0,1,0,0,1,0,1,0,1,0];
-function pvStaffPos(m){const o=Math.floor(m/12)-1,pc=m%12;return{pos:(o*7+PV_LET[pc])-18,acc:PV_ACC[pc]};} // 0 = bottom line (G2)
+// ── Key signature (staff notation, pattern C) ──
+// keySig: -6..6 (positive = sharps, negative = flats). Only the staff display uses it.
+let keySig=0;
+const PV_NAT_PC=[0,2,4,5,7,9,11];          // C D E F G A B
+const PV_SHARP_ORDER=[3,0,4,1,5,2,6];      // F C G D A E B
+const PV_FLAT_ORDER=[6,2,5,1,4,0,3];       // B E A D G C F
+function pvKeyAcc(ks){const a=[0,0,0,0,0,0,0];if(ks>0)for(let i=0;i<ks;i++)a[PV_SHARP_ORDER[i]]=1;else for(let i=0;i<-ks;i++)a[PV_FLAT_ORDER[i]]=-1;return a;}
+// Spell a pitch for the key: returns staff position (0 = bottom line G2), the accidental the note
+// actually has (alt: +1/-1/0), its letter index and octave.
+function pvSpell(m,ks,ka){
+  const pc=m%12;let li=-1,alt=0;
+  for(let l=0;l<7;l++){if((PV_NAT_PC[l]+ka[l]+12)%12===pc){li=l;alt=ka[l];break;}}                 // in the key
+  if(li<0){for(let l=0;l<7;l++){if(PV_NAT_PC[l]===pc&&ka[l]!==0){li=l;alt=0;break;}}}                 // natural of a signed letter
+  if(li<0){const want=ks>=0?(pc+11)%12:(pc+1)%12;alt=ks>=0?1:-1;li=PV_NAT_PC.indexOf(want);if(li<0){li=0;alt=0;}} // other black keys
+  const oct=Math.floor((m-alt)/12)-1;
+  return{pos:(oct*7+li)-18,alt,li,oct};
+}
 function pvWave(x0,x1,y){let d=`M${x0} ${y}`,up=true;for(let x=x0+2.5;x<=x1+0.1;x+=2.5){d+=` Q${x-1.25} ${y+(up?-2.2:2.2)} ${x} ${y}`;up=!up;}return d;}
 function pvRestGlyph(x,yc,k,wholeY,halfY){
   const S='stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"';
@@ -2276,14 +2309,19 @@ function pvBuild(l0,l1,topPad,prePieces){
       const sTop=ly+L.staffTop,sBot=sTop+32;
       const posY=pos=>sBot-pos*4;
       // geometry per piece
+      const keyAcc=pvKeyAcc(keySig),accState={};
       lp.forEach(p=>{
         p.x=sx(p.start-sc)+NX;
         if(p.kind==='r'&&p.len===48)p.x=sx(Math.floor((p.start+1e-6)/SPB)*SPB-sc)+barW/2;
         if(p.kind==='n'){
           p.heads=p.ev.items.map(it=>{
-            const m=strs[it.si].m+(it.note.ghost?0:(it.note.fret||0))+12,sp=pvStaffPos(m);
-            return{pos:sp.pos,acc:sp.acc,ghost:!!it.note.ghost,y:posY(sp.pos)};
+            const m=strs[it.si].m+(it.note.ghost?0:(it.note.fret||0))+12,sp=pvSpell(m,keySig,keyAcc);
+            return{pos:sp.pos,alt:sp.alt,li:sp.li,oct:sp.oct,ghost:!!it.note.ghost,y:posY(sp.pos)};
           });
+          // An accidental is printed only when it differs from what is already in force in this bar.
+          if(!p.tieIn){const bar=Math.floor((p.start+1e-6)/SPB);
+            p.heads.forEach(hd=>{if(hd.ghost)return;const k=bar+':'+hd.li+':'+hd.oct,cur=(k in accState)?accState[k]:keyAcc[hd.li];
+              if(hd.alt!==cur){hd.showAcc=hd.alt;accState[k]=hd.alt;}});}
           const ps=p.heads.map(x=>x.pos);p.pmin=Math.min(...ps);p.pmax=Math.max(...ps);
           p.dir=((p.pmin+p.pmax)/2>=4)?1:-1; // 1 = stem down, -1 = stem up
         }
@@ -2334,7 +2372,7 @@ function pvBuild(l0,l1,topPad,prePieces){
             if(hd.ghost){g+=`<path d="M${p.x-3.6} ${hd.y-3.6} L${p.x+3.6} ${hd.y+3.6} M${p.x+3.6} ${hd.y-3.6} L${p.x-3.6} ${hd.y+3.6}" stroke="currentColor" stroke-width="1.6"/>`;}
             else if(k===0)g+=`<ellipse cx="${p.x}" cy="${hd.y}" rx="5.3" ry="3.5" fill="none" stroke="currentColor" stroke-width="1.3"/>`;
             else g+=`<ellipse cx="${p.x}" cy="${hd.y}" rx="4.7" ry="3.4" transform="rotate(-22 ${p.x} ${hd.y})" ${hollow?'fill="none" stroke="currentColor" stroke-width="1.3"':'fill="currentColor"'}/>`;
-            if(hd.acc&&!p.tieIn)g+=`<text x="${p.x-8.5}" y="${hd.y+3.8}" text-anchor="middle" font-size="11" fill="currentColor">♯</text>`;
+            if(hd.showAcc!=null)g+=`<text x="${p.x-8.5}" y="${hd.y+(hd.showAcc<0?3.2:3.8)}" text-anchor="middle" font-size="11" fill="currentColor">${hd.showAcc>0?'♯':hd.showAcc<0?'♭':'♮'}</text>`;
             if(sp.dot)g+=`<circle cx="${p.x+8.5}" cy="${hd.y-((hd.pos%2===0)?2:0)}" r="1.3" fill="currentColor"/>`;
           });
           if(!p.tieIn){const f=p.ev.items.find(it=>it.note.stac);if(f)g+=`<circle cx="${p.x}" cy="${(p.dir===-1?posY(p.pmin)+7.5:posY(p.pmax)-7.5)}" r="1.3" fill="currentColor"/>`;}
@@ -2419,6 +2457,8 @@ function pvBuild(l0,l1,topPad,prePieces){
       const cx0=8,cy0=sTop;
       h+=`<g fill="currentColor"><circle cx="${cx0+3}" cy="${cy0+8}" r="3.2"/><circle cx="${cx0+17}" cy="${cy0+5.5}" r="1.7"/><circle cx="${cx0+17}" cy="${cy0+11.5}" r="1.7"/></g>`;
       h+=`<path d="M${cx0+2} ${cy0+7} C${cx0+2} ${cy0-1} ${cx0+14} ${cy0} ${cx0+14} ${cy0+10} C${cx0+14} ${cy0+19} ${cx0+7} ${cy0+26} ${cx0} ${cy0+31}" fill="none" ${S1} stroke-width="2.4" stroke-linecap="round"/>`;
+      if(keySig){const kp=keySig>0?[6,3,7,4,1,5,2]:[2,5,1,4,0,3],kn=Math.abs(keySig);
+        for(let i=0;i<kn;i++){const ky=sTop+32-kp[i]*4;h+=`<text x="${30+i*7+3.5}" y="${ky+(keySig<0?4.2:5)}" text-anchor="middle" font-size="15" fill="currentColor">${keySig>0?'♯':'♭'}</text>`;}}
       if(line===0){h+=`<g fill="currentColor" font-family="serif" font-weight="700" font-size="17" text-anchor="middle"><text x="${LP-11}" y="${sTop+15}">${tsLbl[0]}</text><text x="${LP-11}" y="${sTop+31}">${tsLbl[1]}</text></g>`;}
       // TAB label
       const tm=(tabTop+tabBot)/2;
@@ -2471,6 +2511,13 @@ function pvPlayhead(cx,y1,y2,show){
   ph.style.transform='translate('+cx+'px,'+y1+'px)';ph.style.opacity='1';
 }
 
+(function(){
+  const names=[[0,'C・Am'],[1,'G・Em'],[2,'D・Bm'],[3,'A・F♯m'],[4,'E・C♯m'],[5,'B・G♯m'],[6,'F♯・D♯m'],[-1,'F・Dm'],[-2,'B♭・Gm'],[-3,'E♭・Cm'],[-4,'A♭・Fm'],[-5,'D♭・B♭m'],[-6,'G♭・E♭m']];
+  const sel=document.getElementById('keySel');
+  names.forEach(([v,n])=>{const o=document.createElement('option');o.value=v;o.textContent=n+(v>0?'（♯'+v+'）':v<0?'（♭'+(-v)+'）':'（なし）');sel.appendChild(o);});
+  sel.value=keySig;
+  sel.addEventListener('change',()=>{keySig=parseInt(sel.value)||0;renderSvg();if(playing||ppos>0)updateSvgPH(ppos);});
+})();
 function pvSetOpts(){
   ['A','B','C'].forEach(k=>{const b=document.getElementById('pv'+k);if(b)b.classList.toggle('active',pvPat===k);});
   const l=document.getElementById('pvLight'),d=document.getElementById('pvDark');
