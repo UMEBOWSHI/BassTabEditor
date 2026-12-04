@@ -161,6 +161,10 @@ input[type=range]{flex:1;max-width:110px;accent-color:var(--amber)}
 .mod-row{display:flex;gap:5px;flex-wrap:wrap}
 .mod-btn{padding:7px 6px;font-size:11px;border-radius:6px;cursor:pointer;text-align:center;transition:all .12s;display:flex;flex-direction:column;align-items:center;gap:3px;border:1.5px solid var(--border2);background:var(--bg3);color:var(--text2);min-width:48px}
 .mod-btn:hover{border-color:var(--text3)}
+.dur-btns{display:flex;gap:5px;margin-bottom:6px}
+.dur-btn{flex:1;min-width:0;height:36px;display:flex;align-items:center;justify-content:center;padding:0;border:1.5px solid var(--border2);background:var(--bg3);color:var(--text2);border-radius:6px;cursor:pointer;transition:all .12s}
+.dur-btn:hover{border-color:var(--text3);color:var(--text)}
+.dur-btn.sel{border-color:var(--blue);background:#1a3a5c;color:#7ab8f0}
 .mod-btn.on-dot{border-color:var(--blue);background:#1a3a5c;color:#7ab8f0}
 .mod-btn.on-ghost{border-color:#666;background:#2a2a2a;color:#bbb}
 .mod-btn.on-stac{border-color:var(--amber);background:#3a2a08;color:#e8c060}
@@ -373,7 +377,7 @@ input[type=range]{flex:1;max-width:110px;accent-color:var(--amber)}
 <div class="status-bar"><div class="sdot" id="sdot"></div><span id="statusTxt">停止中</span></div>
 </div>
 
-<div id="appVer" style="text-align:center;font-size:11px;color:#888;margin:24px 0 12px">版 2026-11-K（Googleドライブ保存） ／ BTE形式の長さ＝16分音符の個数 ／ <a href="privacy.html" style="color:inherit">プライバシーポリシー</a></div>
+<div id="appVer" style="text-align:center;font-size:11px;color:#888;margin:24px 0 12px">版 2026-11-L（Googleドライブ保存） ／ BTE形式の長さ＝16分音符の個数 ／ <a href="privacy.html" style="color:inherit">プライバシーポリシー</a></div>
 <script>
 // ── Constants ──────────────────────────────────────────────────────
 // ── Time resolution ────────────────────────────────────────────────
@@ -1114,6 +1118,19 @@ function closePop(){
 }
 function isMobileVP(){return window.innerWidth<=760;}
 
+// Note-value icons for the quick length buttons in the note popup.
+function durIcon(v){
+  const head=f=>`<ellipse cx="8" cy="19" rx="4.8" ry="3.4" transform="rotate(-22 8 19)" ${f?'fill="currentColor"':'fill="none" stroke="currentColor" stroke-width="1.6"'}/>`;
+  const stem='<line x1="12.2" y1="18" x2="12.2" y2="4" stroke="currentColor" stroke-width="1.6"/>';
+  const flag=y=>`<path d="M12.2 ${y} Q18 ${y+3} 16.5 ${y+9}" fill="none" stroke="currentColor" stroke-width="1.6"/>`;
+  let inner;
+  if(v===48)inner='<ellipse cx="11" cy="14" rx="6.2" ry="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/>';
+  else if(v===24)inner=head(false)+stem;
+  else if(v===12)inner=head(true)+stem;
+  else if(v===6)inner=head(true)+stem+flag(4);
+  else inner=head(true)+stem+flag(4)+flag(8.5);
+  return '<svg width="20" height="26" viewBox="0 0 22 26" aria-hidden="true">'+inner+'</svg>';
+}
 function openPop(si,step,mx,my){
   closePop();
   const strs=gStr();const ex=notes[nk(si,step)];
@@ -1161,7 +1178,15 @@ function openPop(si,step,mx,my){
   const customOpt=document.createElement('option');customOpt.value='custom';customOpt.textContent='長さを入力する';
   if(!isStdDur)customOpt.selected=true;
   dS.appendChild(customOpt);
-  dF.appendChild(dLbl);dF.appendChild(dS);
+  // Quick length buttons (above the dropdown): they just set the dropdown value.
+  const durBtnRow=document.createElement('div');durBtnRow.className='dur-btns';
+  const durBtns=[[3,'十六分音符'],[6,'八分音符'],[12,'四分音符'],[24,'二分音符'],[48,'全音符']].map(([v,t])=>{
+    const b=document.createElement('button');b.type='button';b.className='dur-btn';b.title=t;b.setAttribute('aria-label',t);b.innerHTML=durIcon(v);
+    b.addEventListener('click',()=>{dS.value=String(v);dS.dispatchEvent(new Event('change'));});
+    durBtnRow.appendChild(b);return{b,v};
+  });
+  function refreshDurBtns(){durBtns.forEach(({b,v})=>b.classList.toggle('sel',dS.value===String(v)));}
+  dF.appendChild(dLbl);dF.appendChild(durBtnRow);dF.appendChild(dS);
   // Custom duration number input (shown only when "custom" selected)
   const dCustomWrap=document.createElement('div');dCustomWrap.style.cssText='margin-top:5px;display:'+(!isStdDur?'block':'none');
   const dCustomLbl=document.createElement('label');dCustomLbl.style.cssText='font-size:10px;color:var(--text3);display:block;margin-bottom:2px';dCustomLbl.textContent='長さ（48分割ステップ数 / 4分音符=12）';
@@ -1186,6 +1211,7 @@ function openPop(si,step,mx,my){
   // TPS(=3)? yes; AND its start position sits on a 16-division boundary (step%3===0).
   function canBeCoarse(){const d=getCurDurVal();return d%TPS===0&&!isTripDur(d)&&(step%TPS===0);}
   function refreshFineUI(){
+    refreshDurBtns();
     // Fine is forced ON whenever the current length can't live on the 16-division
     // grid (triplet lengths, or any non-multiple-of-3). Otherwise the user is free
     // to toggle. So OFF is only *available* when canBeCoarse() is true.
